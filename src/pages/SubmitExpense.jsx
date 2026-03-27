@@ -20,7 +20,7 @@ export default function SubmitExpense({ onSubmit }) {
   const [result,  setResult]  = useState(null);
   const [loading, setLoading] = useState(false);
   const [error,   setError]   = useState(null);
-
+  const [file, setFile] = useState(null);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   const runAudit = async () => {
@@ -41,12 +41,31 @@ export default function SubmitExpense({ onSubmit }) {
         vendor:             form.vendor,
         date:               form.date,
         payment_mode:       form.paymentMode,
-        has_receipt:        true,
+        has_receipt:        !!file,
         recent_submissions: 0,
         avg_monthly:        emp.avgMonthly,
         is_duplicate:       false,
       });
+    let receiptRisk = 0;
+    let receiptWarnings = [];
 
+    if (file) {
+      const formData = new FormData();
+      formData.append("receipt", file);
+      formData.append("amount", form.amount);
+      formData.append("vendor", form.vendor);
+      formData.append("date", form.date);
+
+      const res = await fetch("http://localhost:5000/api/audit/verify-receipt", {
+        method: "POST",
+        body: formData,
+      });
+
+      const data = await res.json();
+
+      receiptRisk = data.result.risk_score || 0;
+      receiptWarnings = data.result.mismatches || [];
+}
       const newExp = {
         id:               `EXP-${Math.floor(Math.random() * 9000 + 1000)}`,
         empId:            form.empId,
@@ -60,8 +79,8 @@ export default function SubmitExpense({ onSubmit }) {
         location:         form.location,
         hasReceipt:       true,
         // All from real ML — no Math.random()
-        flags:            mlResult.flags,
-        risk:             mlResult.risk_score,
+        flags:           [...mlResult.flags, ...receiptWarnings],
+        risk:             Math.min(mlResult.risk_score + receiptRisk * 0.5, 100),
         status:           mlResult.status,
         fraudProbability: mlResult.fraud_probability,
         anomalyScore:     mlResult.anomaly_score,
@@ -110,6 +129,11 @@ export default function SubmitExpense({ onSubmit }) {
           <div style={{ marginBottom: "1.25rem" }}>
             <div style={css.label}>Risk Score</div>
             <RiskBar score={result.risk} />
+          </div>
+          <div style={{ marginBottom: "1rem" }}>
+            <div style={css.label}>Risk Breakdown</div>
+            <div>ML Risk: {result.baseRisk || result.risk}</div>
+            <div>Receipt Risk: {result.receiptRisk || 0}</div>
           </div>
 
           {/* ML signal cards */}
@@ -213,11 +237,19 @@ export default function SubmitExpense({ onSubmit }) {
               <label style={css.label}>Location</label>
               <input style={css.input} placeholder="City / Location" value={form.location} onChange={set("location")} />
             </div>
+          <div style={{ gridColumn: "1 / -1" }}>
+            <label style={css.label}>Upload Receipt</label>
+            <input
+              type="file"
+              accept="image/*,.pdf"
+              onChange={(e) => setFile(e.target.files[0])}
+            />
           </div>
-
+          </div>
           <div style={{ marginTop: "1.5rem", background: G.surface2, borderRadius: 6, padding: "1rem", fontSize: 12, color: G.muted }}>
             Policy Limits: {Object.entries(POLICY_LIMITS).map(([k, v]) => `${k}: ${fmt(v)}`).join(" · ")}
           </div>
+
 
           <button style={{ ...css.btn(), marginTop: "1.5rem", opacity: loading ? 0.6 : 1 }} onClick={runAudit} disabled={loading}>
             {loading ? "RUNNING ML AUDIT…" : "SUBMIT & RUN ML AUDIT"}
